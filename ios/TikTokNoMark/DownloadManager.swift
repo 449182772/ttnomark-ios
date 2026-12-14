@@ -110,13 +110,14 @@ final class DownloadManager: ObservableObject {
     // MARK: - 下载
 
     private func download(profile: VideoProfile, item: VideoItem) async throws -> URL {
-        guard let url = URL(string: profile.url) else {
-            throw TTError.badInput("直链无效，重新解析一次试试")
+        // 候选地址：优先 CDN 直链（v16 / v19 等），/aweme/v1/play/ 那条是重定向链
+        // （实测返回的是 HTML 页面而不是视频），放到最后兜底。
+        var candidates = profile.urls.filter { !$0.contains("/aweme/v1/play/") }
+        candidates += profile.urls.filter { $0.contains("/aweme/v1/play/") }
+        if candidates.isEmpty, let only = URL(string: profile.url)?.absoluteString {
+            candidates = [only]
         }
 
-        // 这里不走 URLSession —— 实测它在 iOS 上不会把 Referer 真正发出去，
-        // 而 TikTok CDN 没有 Referer 就 403。改用 RawHTTP 自己拼报文，
-        // Referer 一定在请求头里。
         let reqHeaders: [String: String] = [
             "Referer": "https://www.tiktok.com/",
             "User-Agent": TikTokAPI.userAgent,
@@ -124,27 +125,42 @@ final class DownloadManager: ObservableObject {
             "Accept-Language": "en-US,en;q=0.9",
         ]
 
-        let data: Data = try await Task.detached(priority: .userInitiated) { [weak self] in
-            let http = RawHTTP()
-            return try http.get(url: url, headers: reqHeaders, timeout: 90) { got, total in
-                guard total > 0 else { return }
-                let ratio = min(1.0, Double(got) / Double(total))
-                DispatchQueue.main.async { self?.progress = ratio }
+        var failures: [String] = []
+
+        for candidate in candidates {
+            guard let url = URL(string: candidate) else { continue }
+            let hostName = url.host ?? "?"
+
+            do {
+                let data: Data = try await Task.detached(priority: .userInitiated) { [weak self] in
+                    let http = RawHTTP()
+                    return try http.get(url: url, headers: reqHeaders, timeout: 90) { got, total in
+                        guard total > 0 else { return }
+                        let ratio = min(1.0, Double(got) / Double(total))
+                        DispatchQueue.main.async { self?.progress = ratio }
+                    }
+                }.value
+
+                guard !data.isEmpty else {
+                    failures.append("\(hostName)：返回空内容")
+                    continue
+                }
+
+                let dest = try Self.destination(for: item)
+                try? FileManager.default.removeItem(at: dest)
+                try data.write(to: dest, options: .atomic)
+                return dest
+
+            } catch {
+                failures.append("\(hostName)：\(error.localizedDescription)")
+                continue
             }
-        }.value
-
-        guard !data.isEmpty else {
-            throw TTError.saveFailed("服务器返回了空内容")
         }
 
-        let dest = try Self.destination(for: item)
-        try? FileManager.default.removeItem(at: dest)
-        do {
-            try data.write(to: dest, options: .atomic)
-        } catch {
-            throw TTError.saveFailed(error.localizedDescription)
-        }
-        return dest
+        throw TTError.saveFailed(
+            "所有直链都失败了（共试了 \(candidates.count) 个）：\n"
+            + failures.joined(separator: "\n")
+        )
     }
 
     // MARK: - 存相册
