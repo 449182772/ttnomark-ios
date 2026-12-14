@@ -14,10 +14,11 @@ on:
 
 jobs:
   build:
-    # 注意：有些账号/区域拿不到 macos-14(arm64) runner，
-    # 会报 "The configuration 'macos-14-arm64-us-default' is not supported"。
-    # macos-13 是 Intel runner，可用性最广，编出来的 IPA 同样是 arm64。
-    runs-on: macos-13
+    # runner 选择踩过的坑（记录一下，省得再试）：
+    #   macos-14  → "The configuration 'macos-14-arm64-us-default' is not supported"（直接失败）
+    #   macos-13  → 排队 40+ 分钟拿不到（Intel runner 免费额度极度紧张）
+    #   macos-15  → 当前在试这个
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
