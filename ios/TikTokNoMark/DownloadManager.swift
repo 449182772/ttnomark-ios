@@ -113,51 +113,38 @@ final class DownloadManager: ObservableObject {
         guard let url = URL(string: profile.url) else {
             throw TTError.badInput("直链无效，重新解析一次试试")
         }
-        var req = URLRequest(url: url)
-        // 关键：不带 Referer 会 403（Akamai Access Denied）
-        req.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
-        req.setValue(TikTokAPI.userAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("*/*", forHTTPHeaderField: "Accept")
-        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
-        req.cachePolicy = .reloadIgnoringLocalCacheData
 
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
-            let t = session.downloadTask(with: req) { [weak self] tmp, resp, err in
-                if let err = err {
-                    cont.resume(throwing: err)
-                    return
-                }
-                if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
-                    let tip = http.statusCode == 403
-                        ? "（CDN 拒绝了请求：Referer 没带上，或直链已过期。点「重试」重新解析一次）"
-                        : ""
-                    cont.resume(throwing: TTError.http(http.statusCode, "下载直链" + tip))
-                    return
-                }
-                guard let tmp = tmp else {
-                    cont.resume(throwing: TTError.saveFailed("临时文件不见了"))
-                    return
-                }
-                do {
-                    let dest = try Self.destination(for: item)
-                    try? FileManager.default.removeItem(at: dest)
-                    try FileManager.default.moveItem(at: tmp, to: dest)
-                    self?.progressObs?.invalidate()
-                    self?.progressObs = nil
-                    cont.resume(returning: dest)
-                } catch {
-                    cont.resume(throwing: TTError.saveFailed(error.localizedDescription))
-                }
-            }
+        // 这里不走 URLSession —— 实测它在 iOS 上不会把 Referer 真正发出去，
+        // 而 TikTok CDN 没有 Referer 就 403。改用 RawHTTP 自己拼报文，
+        // Referer 一定在请求头里。
+        let reqHeaders: [String: String] = [
+            "Referer": "https://www.tiktok.com/",
+            "User-Agent": TikTokAPI.userAgent,
+            "Accept": "*/*",
+            "Accept-Language": "en-US,en;q=0.9",
+        ]
 
-            self.task = t
-            self.progressObs = t.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] p, _ in
-                guard let self else { return }
-                let v = p.fractionCompleted
-                self.onMain { self.progress = v }
+        let data: Data = try await Task.detached(priority: .userInitiated) { [weak self] in
+            let http = RawHTTP()
+            return try http.get(url: url, headers: reqHeaders, timeout: 90) { got, total in
+                guard total > 0 else { return }
+                let ratio = min(1.0, Double(got) / Double(total))
+                DispatchQueue.main.async { self?.progress = ratio }
             }
-            t.resume()
+        }.value
+
+        guard !data.isEmpty else {
+            throw TTError.saveFailed("服务器返回了空内容")
         }
+
+        let dest = try Self.destination(for: item)
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try data.write(to: dest, options: .atomic)
+        } catch {
+            throw TTError.saveFailed(error.localizedDescription)
+        }
+        return dest
     }
 
     // MARK: - 存相册
