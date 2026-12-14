@@ -15,7 +15,8 @@ struct VideoProfile: Identifiable, Hashable {
     let height: Int         // 分辨率高度（从 gear 名里解析）
     let codec: String       // h264 / h265 / 空
     let size: Int           // 文件字节数，0 表示未知
-    let url: String         // 无水印直链
+    let url: String         // 首选无水印直链
+    let urls: [String]      // 全部候选直链（v16 / v19 / aweme-play 等，按优先级排列）
 
     var id: String { gear + "#" + String(url.suffix(20)) }
 
