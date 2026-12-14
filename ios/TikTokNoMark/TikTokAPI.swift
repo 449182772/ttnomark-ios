@@ -209,7 +209,8 @@ final class TikTokAPI {
                                          height: Self.heightFromGear(gear),
                                          codec: (p.codecType ?? "").lowercased(),
                                          size: p.playAddr?.dataSize ?? 0,
-                                         url: ordered[0]))
+                                         url: ordered[0],
+                                         urls: ordered))
         }
 
         // 有些视频不给 profiles，只有单一 url_list
@@ -220,7 +221,8 @@ final class TikTokAPI {
                                          height: h,
                                          codec: "",
                                          size: 0,
-                                         url: ordered[0]))
+                                         url: ordered[0],
+                                         urls: ordered))
         }
 
         guard !profiles.isEmpty else {
