@@ -273,8 +273,8 @@
 				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "去水�?;
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "用于把下载好的无水印视频保存到你的相册�?;
+				INFOPLIST_KEY_CFBundleDisplayName = "�餅偌�?;
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "�其���頧賢末��瘞游閫�靽��唬���?;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -305,8 +305,8 @@
 				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "去水�?;
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "用于把下载好的无水印视频保存到你的相册�?;
+				INFOPLIST_KEY_CFBundleDisplayName = "�餅偌�?;
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "�其���頧賢末��瘞游閫�靽��唬���?;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
