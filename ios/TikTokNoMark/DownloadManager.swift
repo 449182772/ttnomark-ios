@@ -40,6 +40,18 @@ final class DownloadManager: ObservableObject {
         cfg.timeoutIntervalForRequest = 60
         cfg.timeoutIntervalForResource = 300
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+
+        // 【关键】TikTok 的 CDN（Akamai）对没有 Referer 的请求直接返回
+        // 403 Access Denied —— 实测任何格式的 Referer 都能过，没 Referer 一定 403。
+        //
+        // 在 URLRequest 上用 setValue 设 Referer 在 iOS 上不可靠（会被吞掉），
+        // 所以这里在 session 级别再兜一层：httpAdditionalHeaders 会合并进每个请求。
+        cfg.httpAdditionalHeaders = [
+            "Referer": "https://www.tiktok.com/",
+            "User-Agent": TikTokAPI.userAgent,
+            "Accept": "*/*",
+            "Accept-Language": "en-US,en;q=0.9",
+        ]
         session = URLSession(configuration: cfg)
     }
 
@@ -102,10 +114,12 @@ final class DownloadManager: ObservableObject {
             throw TTError.badInput("直链无效，重新解析一次试试")
         }
         var req = URLRequest(url: url)
-        // 关键：不带 Referer 会 403
+        // 关键：不带 Referer 会 403（Akamai Access Denied）
         req.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
         req.setValue(TikTokAPI.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("*/*", forHTTPHeaderField: "Accept")
+        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
 
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
             let t = session.downloadTask(with: req) { [weak self] tmp, resp, err in
@@ -114,7 +128,10 @@ final class DownloadManager: ObservableObject {
                     return
                 }
                 if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
-                    cont.resume(throwing: TTError.http(http.statusCode, "下载直链"))
+                    let tip = http.statusCode == 403
+                        ? "（CDN 拒绝了请求：Referer 没带上，或直链已过期。点「重试」重新解析一次）"
+                        : ""
+                    cont.resume(throwing: TTError.http(http.statusCode, "下载直链" + tip))
                     return
                 }
                 guard let tmp = tmp else {
