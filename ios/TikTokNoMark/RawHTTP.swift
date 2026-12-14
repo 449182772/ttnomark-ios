@@ -21,6 +21,7 @@
 
 import Foundation
 import Network
+import Security
 
 enum RawHTTPError: LocalizedError {
     case badURL
@@ -93,13 +94,25 @@ final class RawHTTP {
         var path = url.path.isEmpty ? "/" : url.path
         if let q = url.query, !q.isEmpty { path += "?" + q }
 
-        // ---- 建立 TLS 连接，禁用 ALPN 强制 HTTP/1.1 ----
-        let tls = NWParameters.tls
-        tls.defaultProtocolStack.applicationProtocols = []
-        tls.allowLocalEndpointReuse = true
+        // ---- 建立 TLS 连接 ----
+        //
+        // 注意 ALPN：不能留空。Akamai 对「ClientHello 里没有 ALPN 扩展」的连接
+        // 会在握手后直接断开（表现为收到 0 字节）。这里显式声明只支持 http/1.1，
+        // 服务器就会按 HTTP/1.1 回响应。
+        let tlsOptions = NWProtocolTLS.Options()
+        sec_protocol_options_add_tls_application_protocol(tlsOptions.securityProtocolOptions, "http/1.1")
+        sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
+        sec_protocol_options_set_tls_server_name(tlsOptions.securityProtocolOptions, host)
+
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        tcpOptions.connectionTimeout = 20
+
+        let params = NWParameters(tls: tlsOptions, tcp: tcpOptions)
+        params.allowLocalEndpointReuse = true
 
         guard let nwPort = NWEndpoint.Port(rawValue: port) else { throw RawHTTPError.badURL }
-        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: tls)
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
 
         let ready = DispatchSemaphore(value: 0)
         var connErr: String?
@@ -155,7 +168,11 @@ final class RawHTTP {
         // ---- 拆响应 ----
         let sep = Data("\r\n\r\n".utf8)
         guard let range = raw.range(of: sep) else {
-            throw RawHTTPError.badResponse("找不到响应头结束标记（收到 \(raw.count) 字节）")
+            if raw.isEmpty {
+                throw RawHTTPError.badResponse("服务器没有返回任何数据（TLS 已通，但 HTTP 层无响应）")
+            }
+            let head = String(data: raw.prefix(120), encoding: .utf8) ?? "<二进制>"
+            throw RawHTTPError.badResponse("找不到响应头结束标记（收到 \(raw.count) 字节）：\(head)")
         }
         let headText = String(data: raw[..<range.lowerBound], encoding: .utf8) ?? ""
         var body = Data(raw[range.upperBound...])
