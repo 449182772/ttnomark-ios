@@ -1,0 +1,78 @@
+name: build-ios-ipa
+
+# 在 GitHub 的 macOS runner 上把 ios/ 工程编译成未签名 IPA。
+# 用法：把本文件复制到仓库根的 .github/workflows/ 下，然后
+#       Actions → build-ios-ipa → Run workflow
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios-ipa.yml'
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 工具链信息
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: 编译（不签名）
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project TikTokNoMark.xcodeproj \
+            -target TikTokNoMark \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            SYMROOT="$PWD/build" \
+            OBJROOT="$PWD/obj" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: 定位产物
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          echo "== build 目录 =="
+          find build -maxdepth 3 -name "*.app" -print || true
+          APP="build/Release-iphoneos/TikTokNoMark.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::没找到 $APP，看上面的实际产物路径"
+            exit 1
+          fi
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist" || true
+
+      - name: 打成 IPA
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          rm -rf Payload TikTokNoMark-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          rm -rf Payload/TikTokNoMark.app/_CodeSignature || true
+          zip -qry TikTokNoMark-unsigned.ipa Payload
+          ls -lh TikTokNoMark-unsigned.ipa
+          shasum -a 256 TikTokNoMark-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TikTokNoMark-unsigned-ipa
+          path: ios/TikTokNoMark-unsigned.ipa
+          retention-days: 30
