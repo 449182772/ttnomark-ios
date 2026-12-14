@@ -14,7 +14,10 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    # 注意：有些账号/区域拿不到 macos-14(arm64) runner，
+    # 会报 "The configuration 'macos-14-arm64-us-default' is not supported"。
+    # macos-13 是 Intel runner，可用性最广，编出来的 IPA 同样是 arm64。
+    runs-on: macos-13
     timeout-minutes: 30
 
     steps:
