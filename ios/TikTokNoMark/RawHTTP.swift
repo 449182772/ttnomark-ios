@@ -91,8 +91,12 @@ final class RawHTTP {
             throw RawHTTPError.badURL
         }
         let port = UInt16(url.port ?? 443)
-        var path = url.path.isEmpty ? "/" : url.path
-        if let q = url.query, !q.isEmpty { path += "?" + q }
+
+        // 【重要】不能用 url.path / url.query —— 它们会解码百分号编码。
+        // TikTok 直链的签名参数里有 %3D%3D、%2F 之类，解码后签名就失效，
+        // CDN 会把它当成伪造请求直接断开（表现为收到 0 字节）。
+        // 这里从 absoluteString 原样截取 path+query，一个字符都不动。
+        let path = Self.rawRequestTarget(url)
 
         // ---- 建立 TLS 连接 ----
         //
@@ -168,11 +172,16 @@ final class RawHTTP {
         // ---- 拆响应 ----
         let sep = Data("\r\n\r\n".utf8)
         guard let range = raw.range(of: sep) else {
+            // 失败时把实际发出的报文回显出来，方便定位（只取前 420 字符）
+            let plain = reqText.replacingOccurrences(of: "\r\n", with: "\\n")
+            let preview = String(plain.prefix(420))
             if raw.isEmpty {
-                throw RawHTTPError.badResponse("服务器没有返回任何数据（TLS 已通，但 HTTP 层无响应）")
+                throw RawHTTPError.badResponse(
+                    "服务器没返回任何数据（收到 0 字节）。实际发出的请求：\(preview)")
             }
             let head = String(data: raw.prefix(120), encoding: .utf8) ?? "<二进制>"
-            throw RawHTTPError.badResponse("找不到响应头结束标记（收到 \(raw.count) 字节）：\(head)")
+            throw RawHTTPError.badResponse(
+                "响应头不完整（收到 \(raw.count) 字节）：\(head)｜请求：\(preview)")
         }
         let headText = String(data: raw[..<range.lowerBound], encoding: .utf8) ?? ""
         var body = Data(raw[range.upperBound...])
@@ -203,6 +212,22 @@ final class RawHTTP {
         onProgress?(Int64(body.count), total > 0 ? total : Int64(body.count))
 
         return (status, hdrs, body)
+    }
+
+    // MARK: - 请求目标（保留原始百分号编码）
+
+    /// 从 absoluteString 截出 `path?query`，不对百分号做任何解码。
+    /// URL.path / URL.query 会解码，导致签名参数被改，CDN 直接断连。
+    static func rawRequestTarget(_ url: URL) -> String {
+        let s = url.absoluteString
+        guard let schemeRange = s.range(of: "://") else { return "/" }
+        var rest = s[schemeRange.upperBound...]
+        // 去掉 authority 部分（host[:port]），保留从第一个 / 开始的一切
+        if let slash = rest.firstIndex(of: "/") {
+            let target = String(rest[slash...])
+            return target.isEmpty ? "/" : target
+        }
+        return "/"
     }
 
     // MARK: - 收发
